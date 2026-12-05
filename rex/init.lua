@@ -61,12 +61,9 @@ local function find_session(label, window_label)
   for _, same_name in ipairs({ true, false }) do
     for _, session in ipairs(list.sessions or {}) do
       if (session.label == label) == same_name then
-        local r, inspect_err = rex.exec({ "rex", "session", "inspect", session.session_id, "--json" }, { timeout = 10 })
-        if r == nil then error(inspect_err, 0) end
-        if r.timed_out then error("inspecting session timed out", 0) end
-        if not r.ok then error(r.stderr, 0) end
-        local view, decode_err = rex.json.decode(r.stdout)
-        if view == nil then error(decode_err, 0) end
+        -- Call the API directly. Actions run in the Rex app, whose PATH doesn't include the rex CLI.
+        local view, view_err = rex.call("session.view", { session_id = session.session_id })
+        if view == nil then error(view_err, 0) end
         local window = view.windows and view.windows[1]
         if window and window.label == window_label then return session.session_id end
       end
