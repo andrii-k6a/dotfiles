@@ -54,22 +54,47 @@ local function project_dirs()
   return dirs, found
 end
 
-local function find_session(label)
+local function find_session(label, window_label)
   local list, err = rex.call("session.list")
   if list == nil then error(err, 0) end
-  for _, session in ipairs(list.sessions) do
-    if session.label == label then return session.session_id end
+  -- Check the usual name first, then look for sessions that were renamed.
+  for _, same_name in ipairs({ true, false }) do
+    for _, session in ipairs(list.sessions or {}) do
+      if (session.label == label) == same_name then
+        local r, inspect_err = rex.exec({ "rex", "session", "inspect", session.session_id, "--json" }, { timeout = 10 })
+        if r == nil then error(inspect_err, 0) end
+        if r.timed_out then error("inspecting session timed out", 0) end
+        if not r.ok then error(r.stderr, 0) end
+        local view, decode_err = rex.json.decode(r.stdout)
+        if view == nil then error(decode_err, 0) end
+        local window = view.windows and view.windows[1]
+        if window and window.label == window_label then return session.session_id end
+      end
+    end
   end
 end
 
 local function open_folder_session(dir)
   -- Same session name as tmx: the folder name with dots replaced.
   local label = (dir:match("[^/]+$"):gsub("%.", "_"))
-  local session_id = find_session(label)
+  local window_label = dir
+  -- Rex's window label limit counts UTF-8 characters, not bytes.
+  if #(dir:gsub("[\128-\191]", "")) > 128 then
+    local r, err = rex.exec({ "shasum", "-a", "256", "-b" }, { stdin = dir, timeout = 10 })
+    if r == nil then error(err, 0) end
+    if r.timed_out then error("hashing folder path timed out", 0) end
+    if not r.ok then error(r.stderr, 0) end
+    local hash = r.stdout:match("^%x+")
+    if hash == nil or #hash ~= 64 then error("invalid SHA-256 output", 0) end
+    window_label = "sha256:" .. hash
+  end
+
+  local session_id = find_session(label, window_label)
   if session_id == nil then
     local created, err = rex.call("session.create", {
       label = label,
       initial_windows = { {
+        window_label = window_label,
         layout = rex.layout.block{
           flavor = "com.superlogical.terminal.shell", options = { cwd = dir },
         },
